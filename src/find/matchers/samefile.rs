@@ -6,14 +6,24 @@
 use super::{Follow, Matcher, MatcherIO, WalkEntry, WalkError};
 use std::error::Error;
 use std::path::Path;
+
+#[cfg(unix)]
 use uucore::fs::FileInformation;
 
+#[cfg(unix)]
 pub struct SameFileMatcher {
     info: FileInformation,
 }
 
+#[cfg(target_os = "wasi")]
+pub struct SameFileMatcher {
+    dev: u64,
+    ino: u64,
+}
+
 /// Gets FileInformation, possibly following symlinks, but falling back on
 /// broken links.
+#[cfg(unix)]
 fn get_file_info(path: &Path, follow: bool) -> Result<FileInformation, WalkError> {
     if follow {
         let result = FileInformation::from_path(path, true).map_err(WalkError::from);
@@ -28,6 +38,35 @@ fn get_file_info(path: &Path, follow: bool) -> Result<FileInformation, WalkError
     Ok(FileInformation::from_path(path, false)?)
 }
 
+#[cfg(target_os = "wasi")]
+fn get_file_info(path: &Path, follow: bool) -> Result<(u64, u64), WalkError> {
+    use std::fs;
+    use std::os::fd::AsRawFd;
+    
+    // Check if path exists, following symlinks if requested
+    let _metadata = if follow {
+        match fs::metadata(path) {
+            Ok(meta) => meta,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                fs::symlink_metadata(path)?
+            }
+            Err(e) => return Err(WalkError::from(e)),
+        }
+    } else {
+        fs::symlink_metadata(path)?
+    };
+    
+    // Use wasi syscall to get dev and ino
+    let file = fs::File::open(path)?;
+    let fd = file.as_raw_fd();
+    
+    let stat = unsafe { wasi::fd_filestat_get(fd as u32) }
+        .map_err(|e| std::io::Error::from_raw_os_error(e.raw() as i32))?;
+    
+    Ok((stat.dev, stat.ino))
+}
+
+#[cfg(unix)]
 impl SameFileMatcher {
     pub fn new(path: impl AsRef<Path>, follow: Follow) -> Result<Self, Box<dyn Error>> {
         let info = get_file_info(path.as_ref(), follow != Follow::Never)?;
@@ -35,10 +74,30 @@ impl SameFileMatcher {
     }
 }
 
+#[cfg(target_os = "wasi")]
+impl SameFileMatcher {
+    pub fn new(path: impl AsRef<Path>, follow: Follow) -> Result<Self, Box<dyn Error>> {
+        let (dev, ino) = get_file_info(path.as_ref(), follow != Follow::Never)?;
+        Ok(Self { dev, ino })
+    }
+}
+
+#[cfg(unix)]
 impl Matcher for SameFileMatcher {
     fn matches(&self, file_info: &WalkEntry, _matcher_io: &mut MatcherIO) -> bool {
         if let Ok(info) = get_file_info(file_info.path(), file_info.follow()) {
             info == self.info
+        } else {
+            false
+        }
+    }
+}
+
+#[cfg(target_os = "wasi")]
+impl Matcher for SameFileMatcher {
+    fn matches(&self, file_info: &WalkEntry, _matcher_io: &mut MatcherIO) -> bool {
+        if let Ok((dev, ino)) = get_file_info(file_info.path(), file_info.follow()) {
+            dev == self.dev && ino == self.ino
         } else {
             false
         }
@@ -82,6 +141,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn test_follow() {
         let deps = FakeDependencies::new();
         let matcher = SameFileMatcher::new("test_data/links/link-f", Follow::Roots).unwrap();

@@ -4,23 +4,31 @@
 // license that can be found in the LICENSE file or at
 // https://opensource.org/licenses/MIT.
 
-use std::cell::RefCell;
 use std::error::Error;
 use std::ffi::OsString;
-use std::io::{stderr, Write};
 use std::path::Path;
-use std::process::Command;
 
 use super::{Matcher, MatcherIO, WalkEntry};
 
+#[cfg(not(target_os = "wasi"))]
+use std::cell::RefCell;
+#[cfg(not(target_os = "wasi"))]
+use std::io::{stderr, Write};
+#[cfg(not(target_os = "wasi"))]
+use std::process::Command;
+
+#[allow(dead_code)] // Used only on non-WASI platforms
 enum Arg {
     FileArg(Vec<OsString>),
     LiteralArg(OsString),
 }
 
 pub struct SingleExecMatcher {
+    #[allow(dead_code)] // Used only on non-WASI platforms
     executable: String,
+    #[allow(dead_code)] // Used only on non-WASI platforms
     args: Vec<Arg>,
+    #[allow(dead_code)] // Used only on non-WASI platforms
     exec_in_parent_dir: bool,
 }
 
@@ -52,6 +60,7 @@ impl SingleExecMatcher {
 }
 
 impl Matcher for SingleExecMatcher {
+    #[cfg(not(target_os = "wasi"))]
     fn matches(&self, file_info: &WalkEntry, _: &mut MatcherIO) -> bool {
         let mut command = Command::new(&self.executable);
         let path_to_file = if self.exec_in_parent_dir {
@@ -93,11 +102,19 @@ impl Matcher for SingleExecMatcher {
         }
     }
 
+    #[cfg(target_os = "wasi")]
+    fn matches(&self, _file_info: &WalkEntry, _: &mut MatcherIO) -> bool {
+        // WASI does not support spawning child processes
+        eprintln!("Warning: -exec is not supported in WASI environment");
+        false
+    }
+
     fn has_side_effects(&self) -> bool {
         true
     }
 }
 
+#[cfg(not(target_os = "wasi"))]
 pub struct MultiExecMatcher {
     executable: String,
     args: Vec<OsString>,
@@ -106,7 +123,18 @@ pub struct MultiExecMatcher {
     command: RefCell<Option<argmax::Command>>,
 }
 
+#[cfg(target_os = "wasi")]
+pub struct MultiExecMatcher {
+    #[allow(dead_code)]
+    executable: String,
+    #[allow(dead_code)]
+    args: Vec<OsString>,
+    #[allow(dead_code)]
+    exec_in_parent_dir: bool,
+}
+
 impl MultiExecMatcher {
+    #[cfg(not(target_os = "wasi"))]
     pub fn new(
         executable: &str,
         args: &[&str],
@@ -122,12 +150,29 @@ impl MultiExecMatcher {
         })
     }
 
+    #[cfg(target_os = "wasi")]
+    pub fn new(
+        executable: &str,
+        args: &[&str],
+        exec_in_parent_dir: bool,
+    ) -> Result<Self, Box<dyn Error>> {
+        let transformed_args = args.iter().map(OsString::from).collect();
+
+        Ok(Self {
+            executable: executable.to_string(),
+            args: transformed_args,
+            exec_in_parent_dir,
+        })
+    }
+
+    #[cfg(not(target_os = "wasi"))]
     fn new_command(&self) -> argmax::Command {
         let mut command = argmax::Command::new(&self.executable);
         command.try_args(&self.args).unwrap();
         command
     }
 
+    #[cfg(not(target_os = "wasi"))]
     fn run_command(&self, command: &mut argmax::Command, matcher_io: &mut MatcherIO) {
         match command.status() {
             Ok(status) => {
@@ -144,6 +189,7 @@ impl MultiExecMatcher {
 }
 
 impl Matcher for MultiExecMatcher {
+    #[cfg(not(target_os = "wasi"))]
     fn matches(&self, file_info: &WalkEntry, matcher_io: &mut MatcherIO) -> bool {
         let path_to_file = if self.exec_in_parent_dir {
             if let Some(f) = file_info.path().file_name() {
@@ -191,6 +237,14 @@ impl Matcher for MultiExecMatcher {
         true
     }
 
+    #[cfg(target_os = "wasi")]
+    fn matches(&self, _file_info: &WalkEntry, _: &mut MatcherIO) -> bool {
+        // WASI does not support spawning child processes
+        eprintln!("Warning: -exec is not supported in WASI environment");
+        false
+    }
+
+    #[cfg(not(target_os = "wasi"))]
     fn finished_dir(&self, dir: &Path, matcher_io: &mut MatcherIO) {
         // Dispatch command for -execdir.
         if self.exec_in_parent_dir {
@@ -202,6 +256,12 @@ impl Matcher for MultiExecMatcher {
         }
     }
 
+    #[cfg(target_os = "wasi")]
+    fn finished_dir(&self, _dir: &Path, _matcher_io: &mut MatcherIO) {
+        // WASI does not support spawning child processes
+    }
+
+    #[cfg(not(target_os = "wasi"))]
     fn finished(&self, matcher_io: &mut MatcherIO) {
         // Dispatch command for -exec.
         if !self.exec_in_parent_dir {
@@ -210,6 +270,11 @@ impl Matcher for MultiExecMatcher {
                 self.run_command(&mut command, matcher_io);
             }
         }
+    }
+
+    #[cfg(target_os = "wasi")]
+    fn finished(&self, _matcher_io: &mut MatcherIO) {
+        // WASI does not support spawning child processes
     }
 
     fn has_side_effects(&self) -> bool {

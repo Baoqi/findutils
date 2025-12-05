@@ -10,15 +10,23 @@ description = "Rust implementation of GNU findutils"
 authors = ["uutils developers"]
 
 [dependencies]
-chrono = "0.4.42"
+chrono = { version = "0.4.42", default-features = false, features = ["std", "clock"] }
 clap = "4.5"
-faccess = "0.2.4"
 walkdir = "2.5"
 regex = "1.12"
-onig = { version = "6.5", default-features = false }
+regex-syntax = "0.8"
+
+# Unix-only dependencies (not available on WASI)
+[target.'cfg(all(unix, not(target_os = "wasi")))'.dependencies]
+faccess = "0.2.4"
 uucore = { version = "0.2.2", features = ["entries", "fs", "fsext", "mode"] }
 nix = { version = "0.30", features = ["fs", "user"] }
 argmax = "0.4.0"
+onig = "6.5"
+
+# WASI-specific dependencies
+[target.'cfg(target_os = "wasi")'.dependencies]
+wasi = "0.11"
 
 [dev-dependencies]
 assert_cmd = "2"
@@ -64,3 +72,9 @@ if_not_else = "warn"
 manual_let_else = "warn"
 # Disable for now, we have a few occurrences
 # panic = "warn"
+
+# Patch same-file to support WASI
+# same-file is a dependency of walkdir, but doesn't support WASI
+# We use a local patched version
+[patch.crates-io]
+same-file = { path = "patches/same-file" }

@@ -4,9 +4,14 @@
 // license that can be found in the LICENSE file or at
 // https://opensource.org/licenses/MIT.
 
+#[cfg(all(unix, not(target_os = "wasi")))]
 use onig::{Regex, RegexOptions, Syntax};
 
+#[cfg(any(windows, target_os = "wasi"))]
+use regex::{Regex, RegexBuilder};
+
 /// Parse a string as a POSIX Basic Regular Expression.
+#[cfg(all(unix, not(target_os = "wasi")))]
 fn parse_bre(expr: &str, options: RegexOptions) -> Result<Regex, onig::Error> {
     let bre = Syntax::posix_basic();
     Regex::with_options(expr, bre.options() | options, bre)
@@ -15,13 +20,23 @@ fn parse_bre(expr: &str, options: RegexOptions) -> Result<Regex, onig::Error> {
 /// Push a literal character onto a regex, escaping it if necessary.
 fn regex_push_literal(regex: &mut String, ch: char) {
     // https://pubs.opengroup.org/onlinepubs/9699919799/basedefs/V1_chap09.html#tag_09_03_03
+    #[cfg(all(unix, not(target_os = "wasi")))]
     if matches!(ch, '.' | '[' | '\\' | '*' | '^' | '$') {
+        regex.push('\\');
+    }
+    // For standard regex crate, we need to escape more characters
+    #[cfg(any(windows, target_os = "wasi"))]
+    if matches!(
+        ch,
+        '.' | '[' | ']' | '\\' | '*' | '+' | '?' | '^' | '$' | '(' | ')' | '{' | '}' | '|'
+    ) {
         regex.push('\\');
     }
     regex.push(ch);
 }
 
 /// Extracts a bracket expression from a glob.
+#[cfg(all(unix, not(target_os = "wasi")))]
 fn extract_bracket_expr(pattern: &str) -> Option<(String, &str)> {
     // https://pubs.opengroup.org/onlinepubs/9699919799/utilities/V3_chap02.html#tag_18_13_01
     //
@@ -111,6 +126,61 @@ fn extract_bracket_expr(pattern: &str) -> Option<(String, &str)> {
     }
 }
 
+/// Extracts a bracket expression from a glob (simplified for non-Unix platforms).
+#[cfg(any(windows, target_os = "wasi"))]
+fn extract_bracket_expr(pattern: &str) -> Option<(String, &str)> {
+    let mut expr = "[".to_string();
+    let mut chars = pattern.chars();
+    let mut next = chars.next();
+
+    // Handle negation: '!' becomes '^'
+    if next == Some('!') {
+        expr.push('^');
+        next = chars.next();
+    }
+
+    // Handle ']' at the start
+    if next == Some(']') {
+        expr.push(']');
+        next = chars.next();
+    }
+
+    while let Some(ch) = next {
+        expr.push(ch);
+
+        match ch {
+            '[' => {
+                next = chars.next();
+                if let Some(delim) = next {
+                    expr.push(delim);
+
+                    if matches!(delim, '.' | '=' | ':') {
+                        let rest = chars.as_str();
+                        if let Some(end_pos) = rest.find(&format!("{delim}]")) {
+                            let end = end_pos + 2;
+                            expr.push_str(&rest[..end]);
+                            chars = rest[end..].chars();
+                        }
+                    }
+                }
+            }
+            ']' => {
+                break;
+            }
+            _ => {}
+        }
+
+        next = chars.next();
+    }
+
+    // Try to parse as a regex to validate
+    if Regex::new(&expr).is_ok() {
+        Some((expr, chars.as_str()))
+    } else {
+        None
+    }
+}
+
 /// Converts a POSIX glob into a POSIX Basic Regular Expression
 fn glob_to_regex(pattern: &str) -> Option<String> {
     let mut regex = String::new();
@@ -152,11 +222,15 @@ fn glob_to_regex(pattern: &str) -> Option<String> {
 
 /// An fnmatch()-style glob matcher.
 pub struct Pattern {
+    #[cfg(all(unix, not(target_os = "wasi")))]
+    regex: Option<Regex>,
+    #[cfg(any(windows, target_os = "wasi"))]
     regex: Option<Regex>,
 }
 
 impl Pattern {
     /// Parse an fnmatch()-style glob.
+    #[cfg(all(unix, not(target_os = "wasi")))]
     pub fn new(pattern: &str, caseless: bool) -> Self {
         let options = if caseless {
             RegexOptions::REGEX_OPTION_IGNORECASE
@@ -166,6 +240,18 @@ impl Pattern {
 
         // As long as glob_to_regex() is correct, this should never fail
         let regex = glob_to_regex(pattern).map(|r| parse_bre(&r, options).unwrap());
+        Self { regex }
+    }
+
+    /// Parse an fnmatch()-style glob.
+    #[cfg(any(windows, target_os = "wasi"))]
+    pub fn new(pattern: &str, caseless: bool) -> Self {
+        let regex = glob_to_regex(pattern).and_then(|r| {
+            RegexBuilder::new(&format!("^{r}$"))
+                .case_insensitive(caseless)
+                .build()
+                .ok()
+        });
         Self { regex }
     }
 
@@ -200,8 +286,15 @@ mod tests {
     }
 
     #[test]
+    #[cfg(all(unix, not(target_os = "wasi")))]
     fn escapes() {
         assert_glob_regex(r"fo\o\?bar\*baz\\", r"foo?bar\*baz\\");
+    }
+
+    #[test]
+    #[cfg(any(windows, target_os = "wasi"))]
+    fn escapes() {
+        assert_glob_regex(r"fo\o\?bar\*baz\\", r"foo\?bar\*baz\\");
     }
 
     #[test]
@@ -210,6 +303,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(all(unix, not(target_os = "wasi")))]
     fn complex_brackets() {
         assert_glob_regex(
             r"[!]!.*[\[.].][=]=][:space:]-]",

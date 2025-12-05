@@ -5,17 +5,18 @@
 
 use super::{ComparableValue, Matcher, MatcherIO, WalkEntry};
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "wasi")))]
 use nix::unistd::User;
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "wasi")))]
 use std::os::unix::fs::MetadataExt;
 
 pub struct UserMatcher {
+    #[allow(dead_code)] // Used only on Unix platforms
     uid: ComparableValue,
 }
 
 impl UserMatcher {
-    #[cfg(unix)]
+    #[cfg(all(unix, not(target_os = "wasi")))]
     pub fn from_user_name(user: &str) -> Option<Self> {
         // get uid from user name
         let user = User::from_name(user).ok()??;
@@ -31,14 +32,14 @@ impl UserMatcher {
         Self { uid }
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "wasi"))]
     pub fn from_user_name(_user: &str) -> Option<Self> {
         None
     }
 }
 
 impl Matcher for UserMatcher {
-    #[cfg(unix)]
+    #[cfg(all(unix, not(target_os = "wasi")))]
     fn matches(&self, file_info: &WalkEntry, _: &mut MatcherIO) -> bool {
         match file_info.metadata() {
             Ok(metadata) => self.uid.matches(metadata.uid().into()),
@@ -46,7 +47,7 @@ impl Matcher for UserMatcher {
         }
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "wasi"))]
     fn matches(&self, _file_info: &WalkEntry, _: &mut MatcherIO) -> bool {
         false
     }
@@ -55,7 +56,7 @@ impl Matcher for UserMatcher {
 pub struct NoUserMatcher {}
 
 impl Matcher for NoUserMatcher {
-    #[cfg(unix)]
+    #[cfg(all(unix, not(target_os = "wasi")))]
     fn matches(&self, file_info: &WalkEntry, _: &mut MatcherIO) -> bool {
         use nix::unistd::Uid;
 
@@ -78,7 +79,7 @@ impl Matcher for NoUserMatcher {
         false
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "wasi"))]
     fn matches(&self, _file_info: &WalkEntry, _: &mut MatcherIO) -> bool {
         false
     }
@@ -87,7 +88,7 @@ impl Matcher for NoUserMatcher {
 #[cfg(test)]
 mod tests {
     #[test]
-    #[cfg(unix)]
+    #[cfg(all(unix, not(target_os = "wasi")))]
     fn test_user_matcher() {
         use crate::find::matchers::{tests::get_dir_entry_for, user::UserMatcher, Matcher};
         use crate::find::tests::FakeDependencies;

@@ -5,4 +5,7 @@
 // https://opensource.org/licenses/MIT.
 
 pub mod find;
+
+// xargs requires subprocess spawning which is not available on WASI
+#[cfg(not(target_os = "wasi"))]
 pub mod xargs;

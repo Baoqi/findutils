@@ -4,10 +4,11 @@
 // file that was distributed with this source code.
 
 use chrono::DateTime;
-use std::{
-    fs::File,
-    io::{stderr, Write},
-};
+use std::fs::File;
+#[cfg(not(target_os = "wasi"))]
+use std::io::{stderr, Write};
+#[cfg(target_os = "wasi")]
+use std::io::Write;
 
 use super::{Matcher, MatcherIO, WalkEntry};
 
@@ -107,6 +108,39 @@ fn format_permissions(file_attributes: u32) -> String {
     }
 
     attributes.join(", ")
+}
+
+#[cfg(target_os = "wasi")]
+fn format_permissions_wasi(filetype: u8, mode: u32) -> String {
+    let file_type = match filetype {
+        4 => "d",  // directory
+        6 => "-",  // regular file
+        7 => "l",  // symbolic link
+        _ => "?",
+    };
+
+    let user_perms = format!(
+        "{}{}{}",
+        if mode & 0o400 != 0 { "r" } else { "-" },
+        if mode & 0o200 != 0 { "w" } else { "-" },
+        if mode & 0o100 != 0 { "x" } else { "-" }
+    );
+
+    let group_perms = format!(
+        "{}{}{}",
+        if mode & 0o040 != 0 { "r" } else { "-" },
+        if mode & 0o020 != 0 { "w" } else { "-" },
+        if mode & 0o010 != 0 { "x" } else { "-" }
+    );
+
+    let other_perms = format!(
+        "{}{}{}",
+        if mode & 0o004 != 0 { "r" } else { "-" },
+        if mode & 0o002 != 0 { "w" } else { "-" },
+        if mode & 0o001 != 0 { "x" } else { "-" }
+    );
+
+    format!("{}{}{}{}", file_type, user_perms, group_perms, other_perms)
 }
 
 pub struct Ls {
@@ -262,6 +296,79 @@ impl Ls {
                 }
             }
         }
+    }
+
+    #[cfg(target_os = "wasi")]
+    fn print(
+        &self,
+        file_info: &WalkEntry,
+        matcher_io: &mut MatcherIO,
+        mut out: impl Write,
+        _print_error_message: bool,
+    ) {
+        use std::os::fd::AsRawFd;
+        
+        let metadata = match file_info.metadata() {
+            Ok(m) => m,
+            Err(_) => {
+                matcher_io.set_exit_code(1);
+                return;
+            }
+        };
+
+        // Get extended info via wasi syscall
+        let (inode_number, nlink, filetype) = if let Ok(file) = std::fs::File::open(file_info.path()) {
+            let fd = file.as_raw_fd();
+            if let Ok(stat) = unsafe { wasi::fd_filestat_get(fd as u32) } {
+                (stat.ino, stat.nlink, stat.filetype.raw())
+            } else {
+                (0, 1, 6) // default to regular file
+            }
+        } else {
+            (0, 1, 6)
+        };
+
+        let size = metadata.len();
+        let number_of_blocks = {
+            let number_of_blocks = size / 1024;
+            let remainder = number_of_blocks % 4;
+
+            if remainder == 0 {
+                if number_of_blocks == 0 {
+                    4
+                } else {
+                    number_of_blocks
+                }
+            } else {
+                number_of_blocks + (4 - (remainder))
+            }
+        };
+        
+        // WASI doesn't have traditional Unix permissions, use a default
+        let permission = format_permissions_wasi(filetype, 0o644);
+        let hard_links = nlink;
+        let user = 0;
+        let group = 0;
+        let last_modified = {
+            let system_time = metadata.modified().unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+            let now_utc: DateTime<chrono::Utc> = system_time.into();
+            now_utc.format("%b %e %H:%M")
+        };
+        let path = file_info.path().to_string_lossy();
+
+        let _ = write!(
+            out,
+            " {:<4} {:>6} {:<10} {:>3} {:<8} {:<8} {:>8} {} {}\n",
+            inode_number,
+            number_of_blocks,
+            permission,
+            hard_links,
+            user,
+            group,
+            size,
+            last_modified,
+            path,
+        );
     }
 }
 

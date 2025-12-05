@@ -6,7 +6,11 @@
 
 use std::{error::Error, fmt, str::FromStr};
 
+#[cfg(all(unix, not(target_os = "wasi")))]
 use onig::{Regex, RegexOptions, Syntax};
+
+#[cfg(any(windows, target_os = "wasi"))]
+use regex::{Regex, RegexBuilder};
 
 use super::{Matcher, MatcherIO, WalkEntry};
 
@@ -80,6 +84,7 @@ pub struct RegexMatcher {
 }
 
 impl RegexMatcher {
+    #[cfg(all(unix, not(target_os = "wasi")))]
     pub fn new(
         regex_type: RegexType,
         pattern: &str,
@@ -103,6 +108,21 @@ impl RegexMatcher {
         )?;
         Ok(Self { regex })
     }
+
+    #[cfg(any(windows, target_os = "wasi"))]
+    pub fn new(
+        _regex_type: RegexType,
+        pattern: &str,
+        ignore_case: bool,
+    ) -> Result<Self, Box<dyn Error>> {
+        // On WASI/Windows, we use the standard regex crate which only supports
+        // Rust/Perl-style regex. We ignore the regex_type parameter and treat
+        // all patterns as Rust regex.
+        let regex = RegexBuilder::new(pattern)
+            .case_insensitive(ignore_case)
+            .build()?;
+        Ok(Self { regex })
+    }
 }
 
 impl Matcher for RegexMatcher {
@@ -118,8 +138,10 @@ mod tests {
     use crate::find::matchers::tests::get_dir_entry_for;
     use crate::find::tests::FakeDependencies;
 
+    #[cfg(all(unix, not(target_os = "wasi")))]
     const POSIX_BASIC_INTERVALS_RE: &str = r".*/ab\{1,3\}c";
     const POSIX_EXTENDED_INTERVALS_RE: &str = r".*/ab{1,3}c";
+    #[cfg(all(unix, not(target_os = "wasi")))]
     const EMACS_AND_POSIX_EXTENDED_KLEENE_PLUS: &str = r".*/ab+c";
 
     // Variants of fix_up_slashes that properly escape the forward slashes for
@@ -153,6 +175,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(all(unix, not(target_os = "wasi")))]
     fn emacs_regex() {
         // Emacs syntax is mostly the same as POSIX extended but with escaped
         // brace intervals.
@@ -178,6 +201,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(all(unix, not(target_os = "wasi")))]
     fn posix_basic_regex() {
         let abbbc = get_dir_entry_for("test_data/simple", "abbbc");
 
@@ -201,6 +225,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(all(unix, not(target_os = "wasi")))]
     fn posix_extended_regex() {
         let abbbc = get_dir_entry_for("test_data/simple", "abbbc");
 

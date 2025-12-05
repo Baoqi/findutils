@@ -17,6 +17,7 @@ use super::{FileType, Matcher, MatcherIO, WalkEntry, WalkError};
 #[cfg(unix)]
 use std::os::unix::prelude::MetadataExt;
 
+#[cfg(unix)]
 const STANDARD_BLOCK_SIZE: u64 = 512;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -491,8 +492,14 @@ fn format_directive<'entry>(
             .unwrap()
             .to_string_lossy(),
 
+        #[cfg(unix)]
         FormatDirective::Permissions(PermissionsFormat::Symbolic) => {
             uucore::fs::display_permissions(meta()?, true).into()
+        }
+        #[cfg(not(unix))]
+        FormatDirective::Permissions(PermissionsFormat::Symbolic) => {
+            // On non-Unix platforms, just show a placeholder
+            "----------".into()
         }
         #[cfg(not(unix))]
         FormatDirective::Permissions(PermissionsFormat::Octal) => "777".into(),

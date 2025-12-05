@@ -5,17 +5,18 @@
 
 use super::{ComparableValue, Matcher, MatcherIO, WalkEntry};
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "wasi")))]
 use nix::unistd::Group;
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "wasi")))]
 use std::os::unix::fs::MetadataExt;
 
 pub struct GroupMatcher {
+    #[allow(dead_code)] // Used only on Unix platforms
     gid: ComparableValue,
 }
 
 impl GroupMatcher {
-    #[cfg(unix)]
+    #[cfg(all(unix, not(target_os = "wasi")))]
     pub fn from_group_name(group: &str) -> Option<Self> {
         // get gid from group name
         let group = Group::from_name(group).ok()??;
@@ -31,14 +32,14 @@ impl GroupMatcher {
         Self { gid }
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "wasi"))]
     pub fn from_group_name(_group: &str) -> Option<Self> {
         None
     }
 }
 
 impl Matcher for GroupMatcher {
-    #[cfg(unix)]
+    #[cfg(all(unix, not(target_os = "wasi")))]
     fn matches(&self, file_info: &WalkEntry, _: &mut MatcherIO) -> bool {
         match file_info.metadata() {
             Ok(metadata) => self.gid.matches(metadata.gid().into()),
@@ -46,9 +47,9 @@ impl Matcher for GroupMatcher {
         }
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "wasi"))]
     fn matches(&self, _file_info: &WalkEntry, _: &mut MatcherIO) -> bool {
-        // The user group acquisition function for Windows systems is not implemented in MetadataExt,
+        // The user group acquisition function for Windows/WASI systems is not implemented in MetadataExt,
         // so it is somewhat difficult to implement it. :(
         false
     }
@@ -57,7 +58,7 @@ impl Matcher for GroupMatcher {
 pub struct NoGroupMatcher {}
 
 impl Matcher for NoGroupMatcher {
-    #[cfg(unix)]
+    #[cfg(all(unix, not(target_os = "wasi")))]
     fn matches(&self, file_info: &WalkEntry, _: &mut MatcherIO) -> bool {
         use nix::unistd::Gid;
 
@@ -80,7 +81,7 @@ impl Matcher for NoGroupMatcher {
         false
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "wasi"))]
     fn matches(&self, _file_info: &WalkEntry, _: &mut MatcherIO) -> bool {
         false
     }
@@ -89,7 +90,7 @@ impl Matcher for NoGroupMatcher {
 #[cfg(test)]
 mod tests {
     #[test]
-    #[cfg(unix)]
+    #[cfg(all(unix, not(target_os = "wasi")))]
     fn test_group_matcher() {
         use crate::find::matchers::{group::GroupMatcher, tests::get_dir_entry_for, Matcher};
         use crate::find::tests::FakeDependencies;

@@ -25,13 +25,15 @@ impl Matcher for NameMatcher {
         let name = file_info.file_name().to_string_lossy();
 
         #[cfg(unix)]
-        if name.len() > 1 && name.chars().all(|x| x == '/') {
-            self.pattern.matches("/")
-        } else {
-            self.pattern.matches(&name)
+        {
+            if name.len() > 1 && name.chars().all(|x| x == '/') {
+                return self.pattern.matches("/");
+            } else {
+                return self.pattern.matches(&name);
+            }
         }
 
-        #[cfg(windows)]
+        #[cfg(not(unix))]
         self.pattern.matches(&name)
     }
 }

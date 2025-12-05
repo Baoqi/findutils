@@ -4,6 +4,7 @@
 // license that can be found in the LICENSE file or at
 // https://opensource.org/licenses/MIT.
 
+#[cfg(all(unix, not(target_os = "wasi")))]
 use std::os::unix::fs::MetadataExt;
 
 use super::{ComparableValue, Matcher, MatcherIO, WalkEntry};
@@ -20,11 +21,18 @@ impl InodeMatcher {
 }
 
 impl Matcher for InodeMatcher {
+    #[cfg(all(unix, not(target_os = "wasi")))]
     fn matches(&self, file_info: &WalkEntry, _: &mut MatcherIO) -> bool {
         match file_info.metadata() {
             Ok(metadata) => self.ino.matches(metadata.ino()),
             Err(_) => false,
         }
+    }
+
+    #[cfg(any(windows, target_os = "wasi"))]
+    fn matches(&self, _file_info: &WalkEntry, _: &mut MatcherIO) -> bool {
+        // Inode matching not available on Windows/WASI
+        false
     }
 }
 
@@ -40,16 +48,23 @@ impl LinksMatcher {
 }
 
 impl Matcher for LinksMatcher {
+    #[cfg(all(unix, not(target_os = "wasi")))]
     fn matches(&self, file_info: &WalkEntry, _: &mut MatcherIO) -> bool {
         match file_info.metadata() {
             Ok(metadata) => self.nlink.matches(metadata.nlink()),
             Err(_) => false,
         }
     }
+
+    #[cfg(any(windows, target_os = "wasi"))]
+    fn matches(&self, _file_info: &WalkEntry, _: &mut MatcherIO) -> bool {
+        // Link count matching not available on Windows/WASI
+        false
+    }
 }
 
 #[cfg(test)]
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "wasi")))]
 mod tests {
     use super::*;
 
